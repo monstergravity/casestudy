@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-explicit-any */
 /* eslint-disable @next/next/no-img-element */
 "use client";
 
@@ -22,11 +23,17 @@ import { exportSinglePdf, exportMultiRSheetPdf } from "@/lib/pdf";
 
 type Mode = "cover" | "contain";
 type MockColor = "orange" | "silver" | "blue";
+type PngBg = "transparent" | "white";
 const MOCK_COLOR_META: Record<MockColor, { label: string; swatch: string }> = {
   orange: { label: "橙 Orange", swatch: "#f0922d" },
   silver: { label: "银 Silver", swatch: "#d7dadd" },
   blue: { label: "蓝 Blue", swatch: "#515b90" },
 };
+
+// Mock recess calibration params (SVG intrinsic 1200x2400默认值)
+type Recess = { x: number; y: number; w: number; h: number; r: number };
+const DEFAULT_RECESS: Recess = { x: 220, y: 640, w: 760, h: 1520, r: 120 };
+const RECESS_STORAGE_KEY = "mock_recess_params_v1";
 
 const R_MIN = 4;
 const R_MAX = 12;
@@ -55,8 +62,12 @@ export default function DesignTool() {
   const [rMm, setRMm] = useState<number>(DEFAULT_R_MM);
   const [bleedOn, setBleedOn] = useState<boolean>(true);
   const [mockColor, setMockColor] = useState<MockColor>("orange");
+  const [pngBg, setPngBg] = useState<PngBg>("white");
   const [zoom, setZoom] = useState<number>(1); // 1 = fit
   const [offset, setOffset] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
+  // Mock recess calibration
+  const [recess, setRecess] = useState<Recess>(DEFAULT_RECESS);
+  const [calibrate, setCalibrate] = useState<boolean>(false);
 
   const img = useImage(fileUrl);
 
@@ -149,9 +160,12 @@ export default function DesignTool() {
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
 
-    // background (paper preview)
-    ctx.fillStyle = "#fff";
-    ctx.fillRect(0, 0, px.w, px.h);
+    // background (PNG 导出底色可选)
+    ctx.clearRect(0, 0, px.w, px.h);
+    if (pngBg === "white") {
+      ctx.fillStyle = "#ffffff";
+      ctx.fillRect(0, 0, px.w, px.h);
+    }
 
     // product clipping
     ctx.save();
@@ -191,7 +205,7 @@ export default function DesignTool() {
 
 
     // captions removed from PNG export
-  }, [geom, img, mode, zoom, offset, bleedOn, rMm]);
+  }, [geom, img, mode, zoom, offset, bleedOn, rMm, pngBg]);
 
   // Draw mock preview canvas (fit user image only into phone back-plate recess)
   useEffect(() => {
@@ -201,9 +215,6 @@ export default function DesignTool() {
     // Mock intrinsic size (our SVGs): 1200 x 2400
     const MOCK_W = 1200;
     const MOCK_H = 2400;
-    // Recess rect inside SVG after group translate(150,120):
-    // original recess: x=70,y=520,w=760,h=1520; after translate -> + (150,120)
-    const RECESS = { x: 220, y: 640, w: 760, h: 1520, r: 120 };
 
     // Render preview size (smaller for performance)
     const targetW = 500; // px
@@ -223,12 +234,12 @@ export default function DesignTool() {
       // 1) Draw phone mock background (scaled to canvas)
       ctx.drawImage(mockImg, 0, 0, targetW, targetH);
 
-      // 2) Compute recess rect on canvas in px
-      const rx = RECESS.x * scale;
-      const ry = RECESS.y * scale;
-      const rw = RECESS.w * scale;
-      const rh = RECESS.h * scale;
-      const rr = RECESS.r * scale;
+      // 2) Compute recess rect on canvas in px (from calibrated params)
+      const rx = recess.x * scale;
+      const ry = recess.y * scale;
+      const rw = recess.w * scale;
+      const rh = recess.h * scale;
+      const rr = recess.r * scale;
 
       // 3) Clip to recess rounded rect
       ctx.save();
@@ -262,7 +273,7 @@ export default function DesignTool() {
       ctx.stroke();
     };
     mockImg.src = `/mock/mock-${mockColor}.svg`;
-  }, [geom, img, mode, zoom, offset, mockColor]);
+  }, [geom, img, mode, zoom, offset, mockColor, recess]);
 
   // Handlers
   const onFile = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -277,8 +288,9 @@ export default function DesignTool() {
     if (!canvas) return;
     const url = canvas.toDataURL("image/png");
     const a = document.createElement("a");
+    const ts = new Date().toISOString().replaceAll(":", "-").slice(0, 19);
     a.href = url;
-    a.download = `backplate_${PRODUCT_W_MM}x${PRODUCT_H_MM}_R${rMm.toFixed(1)}_300dpi.png`;
+    a.download = `backplate_${PRODUCT_W_MM}x${PRODUCT_H_MM}_R${rMm.toFixed(1)}_${DPI}dpi_${pngBg}_${ts}.png`;
     a.click();
   };
 
@@ -392,6 +404,20 @@ export default function DesignTool() {
             <div className="mt-1 text-xs text-gray-600">拖动画布可平移 Drag to pan.</div>
           </div>
 
+          <div>
+            <label className="block text-sm font-medium text-gray-700">
+              PNG 背景 PNG Background
+            </label>
+            <select
+              value={pngBg}
+              onChange={(e) => setPngBg(e.target.value as PngBg)}
+              className="mt-1 w-full rounded border px-2 py-1 text-sm"
+            >
+              <option value="white">白底 White</option>
+              <option value="transparent">透明 Transparent</option>
+            </select>
+          </div>
+
           <div className="flex items-center gap-2">
             <input
               id="bleed"
@@ -468,6 +494,56 @@ export default function DesignTool() {
         <div className="overflow-hidden rounded border bg-gray-100 p-2">
           <canvas ref={mockCanvasRef} className="block w-full" />
         </div>
+
+        {/* Calibration panel */}
+        <div className="mt-3 rounded border bg-gray-50 p-3">
+          <label className="flex items-center gap-2 text-sm text-gray-700">
+            <input
+              type="checkbox"
+              checked={calibrate}
+              onChange={(e) => setCalibrate(e.target.checked)}
+            />
+            启用凹槽校准模式 · Enable recess calibration
+          </label>
+          {calibrate && (
+            <div className="mt-2 grid grid-cols-5 gap-2 text-xs">
+              {(["x","y","w","h","r"] as (keyof Recess)[]).map((k) => (
+                <div key={k}>
+                  <label className="block text-gray-600">{k.toUpperCase()}</label>
+                  <input
+                    type="number"
+                    className="w-full rounded border px-2 py-1"
+                    value={recess[k]}
+                    onChange={(e) => {
+                      const v = Number(e.target.value);
+                      setRecess((prev) => ({ ...prev, [k]: v }));
+                    }}
+                  />
+                </div>
+              ))}
+              <div className="col-span-5 flex gap-2">
+                <button
+                  className="rounded border px-2 py-1"
+                  onClick={() => {
+                    setRecess(DEFAULT_RECESS);
+                    try { localStorage.removeItem(RECESS_STORAGE_KEY); } catch {}
+                  }}
+                >
+                  恢复默认 Reset
+                </button>
+                <button
+                  className="rounded border px-2 py-1"
+                  onClick={() => {
+                    try { localStorage.setItem(RECESS_STORAGE_KEY, JSON.stringify(recess)); } catch {}
+                  }}
+                >
+                  保存到本地 Save
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+
         <div className="mt-3 text-xs text-gray-600">
           说明：此为视觉预览，实际导出以左侧模板为准。This is a visual preview; exports use the left template.
         </div>

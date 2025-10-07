@@ -1,6 +1,5 @@
-import { PDFDocument, rgb, StandardFonts } from "pdf-lib";
+import { PDFDocument, rgb, StandardFonts, PDFPage } from "pdf-lib";
 import {
-  DPI,
   PAPER_SIZES_MM,
   Paper,
   CANVAS_W_MM,
@@ -30,7 +29,7 @@ type MultiRSheetOpts = {
  */
 async function placeCanvasImage(
   doc: PDFDocument,
-  page: any,
+  page: PDFPage,
   pngBytes: Uint8Array
 ) {
   const png = await doc.embedPng(pngBytes);
@@ -56,16 +55,7 @@ function paperSizePt(paper: Paper) {
   return { w: mm2pt(mm.w), h: mm2pt(mm.h) };
 }
 
-function bilingualFooter(
-  _page: any,
-  _font: any,
-  _x: number,
-  _y: number,
-  _size = 10,
-  _color = rgb(0.25, 0.27, 0.31)
-) {
-  // no-op footer to avoid runtime issues across environments
-}
+
 
 /**
  * Export single-page PDF that contains the exact canvas image centered on paper.
@@ -90,12 +80,11 @@ export async function exportSinglePdf(opts: SinglePdfOpts) {
     color: rgb(0.12, 0.12, 0.12),
   });
 
-  const placed = await placeCanvasImage(doc, page, pngBytes);
-
-  // footer removed for stability
+  await placeCanvasImage(doc, page, pngBytes);
 
   const pdfBytes = await doc.save();
-  const blob = new Blob([pdfBytes], { type: "application/pdf" });
+  // Use underlying ArrayBuffer with a safe cast to satisfy DOM BlobPart typing in TS
+  const blob = new Blob([pdfBytes.buffer as unknown as ArrayBuffer], { type: "application/pdf" });
   const a = document.createElement("a");
   a.href = URL.createObjectURL(blob);
   a.download = `BackPlate_${PRODUCT_W_MM}x${PRODUCT_H_MM}_R${rMm.toFixed(
@@ -176,7 +165,7 @@ export async function exportMultiRSheetPdf(opts: MultiRSheetOpts) {
   // footer removed for stability
 
   const pdfBytes = await doc.save();
-  const blob = new Blob([pdfBytes], { type: "application/pdf" });
+  const blob = new Blob([pdfBytes.buffer as unknown as ArrayBuffer], { type: "application/pdf" });
   const a = document.createElement("a");
   a.href = URL.createObjectURL(blob);
   a.download = `MultiR_TestSheet_${paper}.pdf`;
@@ -185,7 +174,7 @@ export async function exportMultiRSheetPdf(opts: MultiRSheetOpts) {
 
 /** Simple rounded rect stroke on PDF page */
 function roundedRect(
-  page: any,
+  page: PDFPage,
   x: number,
   y: number,
   w: number,
